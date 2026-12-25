@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+data/
+.env
+.env.*
+!.env.example
+!secrets.enc.env
+*.db
+*.db-wal
+*.db-shm
+.DS_Store

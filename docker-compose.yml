@@ -1,0 +1,24 @@
+services:
+  repo-cartographer:
+    build: .
+    container_name: repo-cartographer
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8004:8000"
+    environment:
+      LLM_BASE_URL: "${LLM_BASE_URL:-}"
+      LLM_API_KEY: "${LLM_API_KEY:-}"
+      LLM_MODEL: "${LLM_MODEL:-Qwen/Qwen4-35B-A3B}"
+      SITE_PASSCODE: "${SITE_PASSCODE:-}"
+      MAX_FILES: "${MAX_FILES:-400}"
+      CLONE_TIMEOUT_SECONDS: "${CLONE_TIMEOUT_SECONDS:-45}"
+      DATA_DIR: "/app/data"
+    volumes:
+      - cartographer_data:/app/data
+    mem_limit: 512m
+    cpus: 1.0
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  cartographer_data:

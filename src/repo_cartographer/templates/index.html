@@ -1,0 +1,711 @@
+<!DOCTYPE html>
+<html lang="en" class="h-full">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>Repo Cartographer — Codebase Architecture Maps</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/cytoscape@3.30.2/dist/cytoscape.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/dagre@0.8.5/dist/dagre.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/cytoscape-dagre@2.5.0/cytoscape-dagre.min.js"></script>
+  <script>
+    tailwind.config = { darkMode: 'class' };
+    if (localStorage.getItem('rc_theme') !== 'light') {
+      document.documentElement.classList.add('dark');
+    }
+  </script>
+</head>
+<body class="h-full bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100 antialiased overflow-hidden">
+  <div class="h-full flex flex-col">
+    <!-- Top Bar -->
+    <header class="h-14 shrink-0 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-4 flex items-center justify-between gap-4">
+      <div class="flex items-center gap-3">
+        <a
+          href="https://slopgranate.de"
+          class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white transition"
+          title="Back to slopgranate.de"
+        >
+          <span aria-hidden="true">←</span>
+          <span>slopgranate.de</span>
+        </a>
+        <span class="text-lg font-extrabold tracking-tight bg-gradient-to-r from-emerald-400 to-cyan-400 bg-clip-text text-transparent">
+          Repo Cartographer
+        </span>
+        <span class="hidden sm:inline-block text-xs px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500 font-mono">
+          AST · {{ llm_model if llm_configured else 'static-mode' }}
+        </span>
+      </div>
+      <div class="flex items-center gap-2">
+        <button onclick="toggleTheme()" class="px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer" title="Toggle theme">
+          ◐
+        </button>
+      </div>
+    </header>
+
+    <!-- Main 3-Pane Workspace -->
+    <div class="flex-1 min-h-0 flex">
+      <!-- Left Sidebar: Repo Input, Filters & Saved Maps -->
+      <aside class="w-72 shrink-0 border-r border-slate-200 dark:border-slate-800 bg-white/70 dark:bg-slate-900/60 flex flex-col min-h-0">
+        <div class="p-3.5 border-b border-slate-200 dark:border-slate-800 space-y-2.5">
+          <h2 class="text-xs font-bold uppercase tracking-wider text-slate-500">Map a Repository</h2>
+          <form id="repo-form" class="space-y-2">
+            <input
+              id="repo-input"
+              type="text"
+              placeholder="owner/repo or GitHub URL"
+              class="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent focus:outline-none focus:ring-2 focus:ring-emerald-500 font-mono"
+            />
+            <button
+              id="map-btn"
+              type="submit"
+              class="w-full py-2 text-xs font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-500 text-white transition cursor-pointer"
+            >
+              Map Repository →
+            </button>
+          </form>
+          <div class="grid grid-cols-2 gap-1.5 text-[11px]">
+            <button onclick="quickMap('encode/httpx')" class="px-2 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 font-mono cursor-pointer truncate" title="Modern async Python HTTP client">
+              encode/httpx
+            </button>
+            <button onclick="quickMap('pallets/flask')" class="px-2 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 font-mono cursor-pointer truncate" title="Classic Python WSGI web framework">
+              pallets/flask
+            </button>
+            <button onclick="quickMap('fastapi/fastapi')" class="px-2 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 font-mono cursor-pointer truncate" title="Modern async Python API framework">
+              fastapi/fastapi
+            </button>
+            <button onclick="quickMap('TobiasSchotter/notableau-lite')" class="px-2 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 font-mono cursor-pointer truncate" title="Your own DuckDB chat-to-SQL app">
+              notableau-lite
+            </button>
+          </div>
+          <div id="map-status" class="hidden text-xs px-2.5 py-1.5 rounded-lg"></div>
+        </div>
+
+        <!-- Graph Search & Cluster Filters -->
+        <div class="p-3 border-b border-slate-200 dark:border-slate-800 space-y-2">
+          <input
+            id="node-search"
+            type="text"
+            placeholder="Filter modules or symbols..."
+            oninput="applyGraphFilters()"
+            class="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent focus:outline-none focus:ring-1 focus:ring-emerald-500"
+          />
+          <label class="flex items-center gap-2 text-xs text-slate-500 cursor-pointer select-none">
+            <input id="hide-tests" type="checkbox" checked onchange="applyGraphFilters()" class="accent-emerald-600" />
+            <span>Hide test files</span>
+          </label>
+          <div id="cluster-legend" class="flex flex-wrap gap-1 pt-1"></div>
+        </div>
+
+        <!-- Saved Maps History -->
+        <div class="flex-1 min-h-0 p-3 flex flex-col">
+          <h2 class="text-xs font-bold uppercase tracking-wider text-slate-500 mb-2">Saved Maps</h2>
+          <div id="maps-list" class="flex-1 overflow-y-auto space-y-1 text-xs"></div>
+        </div>
+      </aside>
+
+      <!-- Center Interactive Graph Canvas -->
+      <section class="flex-1 min-w-0 flex flex-col min-h-0 relative bg-slate-100/70 dark:bg-[#090d16]">
+        <!-- Inline Canvas Toolbar -->
+        <div class="h-11 shrink-0 px-3.5 border-b border-slate-200 dark:border-slate-800 bg-white/80 dark:bg-slate-900/80 backdrop-blur flex items-center justify-between gap-2 text-xs">
+          <div id="canvas-title" class="font-mono font-semibold truncate text-slate-700 dark:text-slate-200">
+            Select or map a repository
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <select id="layout-select" onchange="runLayout(this.value)" class="h-7 px-2 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] cursor-pointer">
+              <option value="dagre">Hierarchy</option>
+              <option value="cose">Force Graph</option>
+              <option value="concentric">Hubs</option>
+            </select>
+            <button onclick="zoomCy(1.25)" class="w-7 h-7 rounded-md border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 font-semibold cursor-pointer" title="Zoom in">+</button>
+            <button onclick="zoomCy(0.8)" class="w-7 h-7 rounded-md border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 font-semibold cursor-pointer" title="Zoom out">−</button>
+            <button onclick="fitCy()" class="px-2 h-7 rounded-md border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer">Fit</button>
+            <button onclick="exportPng()" class="px-2 h-7 rounded-md border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 dark:text-slate-400 cursor-pointer">PNG</button>
+            <button onclick="copyMermaid()" id="mermaid-btn" class="px-2 h-7 rounded-md border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 dark:text-slate-400 cursor-pointer">Mermaid</button>
+          </div>
+        </div>
+
+        <div id="cy" class="flex-1 w-full h-full"></div>
+
+        <!-- Empty State Overlay -->
+        <div id="empty-overlay" class="absolute inset-0 top-11 flex items-center justify-center p-6 pointer-events-none">
+          <div class="max-w-md text-center space-y-3 pointer-events-auto p-6 rounded-2xl bg-white/90 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 shadow-lg">
+            <h1 class="text-xl font-extrabold">Map any codebase in seconds.</h1>
+            <p class="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+              Enter any public GitHub repository (e.g. <code>encode/httpx</code>, <code>pallets/flask</code>, <code>fastapi/fastapi</code>) to parse its AST &amp; module dependencies into an interactive architecture graph.
+            </p>
+            <div class="flex flex-wrap justify-center gap-2 pt-1">
+              <button onclick="quickMap('encode/httpx')" class="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold cursor-pointer">
+                Map encode/httpx →
+              </button>
+              <button onclick="quickMap('pallets/flask')" class="px-3.5 py-2 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-semibold cursor-pointer">
+                Map pallets/flask
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right Inspector Panel -->
+      <aside class="w-96 shrink-0 border-l border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col min-h-0">
+        <div class="h-11 shrink-0 border-b border-slate-200 dark:border-slate-800 px-3 flex items-center gap-1 text-xs font-medium">
+          <button id="tab-overview" onclick="setRightTab('overview')" class="px-3 py-1.5 rounded-md cursor-pointer">Overview</button>
+          <button id="tab-node" onclick="setRightTab('node')" class="px-3 py-1.5 rounded-md cursor-pointer">Node Inspector</button>
+          <button id="tab-ask" onclick="setRightTab('ask')" class="px-3 py-1.5 rounded-md cursor-pointer">Ask AI</button>
+        </div>
+
+        <div id="panel-overview" class="flex-1 overflow-y-auto p-4 space-y-4 text-xs"></div>
+        <div id="panel-node" class="hidden flex-1 overflow-y-auto p-4 space-y-4 text-xs">
+          <div class="text-slate-400 py-8 text-center">Click any file node in the graph to inspect its symbols, routes, and dependencies.</div>
+        </div>
+        <div id="panel-ask" class="hidden flex-1 min-h-0 flex flex-col">
+          <div id="qa-list" class="flex-1 overflow-y-auto p-4 space-y-3 text-xs"></div>
+          <form id="qa-form" class="p-3 border-t border-slate-200 dark:border-slate-800 flex gap-2">
+            <input
+              id="qa-input"
+              type="text"
+              placeholder="Ask about architecture, hubs, or flows..."
+              class="flex-1 px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent focus:outline-none focus:ring-1 focus:ring-emerald-500"
+            />
+            <button id="qa-btn" type="submit" class="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-500 text-white text-xs font-semibold cursor-pointer">
+              Ask
+            </button>
+          </form>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+<script>
+  const ROLE_COLORS = {
+    entrypoint: '#10b981',
+    api: '#3b82f6',
+    core: '#8b5cf6',
+    data: '#f59e0b',
+    ui: '#06b6d4',
+    config: '#64748b',
+    test: '#475569',
+  };
+
+  let cy = null;
+  let currentMap = null;
+  let selectedNodeId = null;
+  let activeCluster = 'all';
+
+  function esc(s) {
+    const d = document.createElement('div');
+    d.textContent = s == null ? '' : String(s);
+    return d.innerHTML;
+  }
+
+  function isDark() {
+    return document.documentElement.classList.contains('dark');
+  }
+
+  function toggleTheme() {
+    const dark = document.documentElement.classList.toggle('dark');
+    localStorage.setItem('rc_theme', dark ? 'dark' : 'light');
+    if (currentMap) renderGraph(currentMap.graph);
+  }
+
+  function setStatus(msg, isError = false) {
+    const el = document.getElementById('map-status');
+    el.textContent = msg;
+    el.className = 'text-xs px-2.5 py-1.5 rounded-lg ' + (isError
+      ? 'bg-red-500/15 text-red-400'
+      : 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300');
+  }
+
+  function clearStatus() {
+    document.getElementById('map-status').classList.add('hidden');
+  }
+
+  function setRightTab(tab) {
+    ['overview', 'node', 'ask'].forEach(k => {
+      const btn = document.getElementById('tab-' + k);
+      const panel = document.getElementById('panel-' + k);
+      const active = k === tab;
+      btn.className = 'px-3 py-1.5 rounded-md cursor-pointer ' + (active
+        ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 font-semibold'
+        : 'text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800');
+      panel.classList.toggle('hidden', !active);
+    });
+  }
+  setRightTab('overview');
+
+  // ---------------- Maps API ----------------
+
+  async function refreshMapsList() {
+    const res = await fetch('/api/maps');
+    const maps = await res.json();
+    const list = document.getElementById('maps-list');
+    if (!maps.length) {
+      list.innerHTML = '<div class="text-slate-400 text-center py-4">No maps yet.</div>';
+      return maps;
+    }
+    list.innerHTML = maps.map(m => `
+      <div class="flex items-center gap-1 group">
+        <button onclick="openMap(${m.id})" class="flex-1 text-left px-2 py-1.5 rounded-lg cursor-pointer truncate ${currentMap && currentMap.id === m.id ? 'bg-emerald-600/15 text-emerald-600 dark:text-emerald-400 font-semibold' : 'hover:bg-slate-100 dark:hover:bg-slate-800'}">
+          <div class="font-mono truncate">${esc(m.repo_name)}</div>
+          <div class="text-[10px] text-slate-400">${m.file_count} files · ${m.edge_count} edges</div>
+        </button>
+        <button onclick="deleteMap(${m.id})" class="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-red-500 px-1 cursor-pointer" title="Delete map">✕</button>
+      </div>
+    `).join('');
+    return maps;
+  }
+
+  async function openMap(id) {
+    const res = await fetch(`/api/maps/${id}`);
+    if (!res.ok) return;
+    currentMap = await res.json();
+    selectedNodeId = null;
+    activeCluster = 'all';
+    document.getElementById('empty-overlay').classList.add('hidden');
+    document.getElementById('canvas-title').textContent = `${currentMap.repo_name} · ${currentMap.file_count} files · ${currentMap.edge_count} edges`;
+    renderClusterLegend(currentMap.graph);
+    renderGraph(currentMap.graph);
+    renderOverview(currentMap);
+    renderQA(currentMap.qa || []);
+    await refreshMapsList();
+  }
+
+  async function deleteMap(id) {
+    await fetch(`/api/maps/${id}`, { method: 'DELETE' });
+    if (currentMap && currentMap.id === id) {
+      currentMap = null;
+      if (cy) { cy.destroy(); cy = null; }
+      document.getElementById('empty-overlay').classList.remove('hidden');
+    }
+    await refreshMapsList();
+  }
+
+  async function loadDemo() {
+    const btn = document.getElementById('map-btn');
+    btn.disabled = true;
+    setStatus('Building demo architecture map…');
+    try {
+      const res = await fetch('/api/maps/demo', { method: 'POST' });
+      const data = await res.json();
+      if (!res.ok) return setStatus(data.detail || 'Failed', true);
+      clearStatus();
+      await openMap(data.id);
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function mapGithubRepo(repo) {
+    const btn = document.getElementById('map-btn');
+    btn.disabled = true;
+    setStatus(`Cloning & mapping ${repo}…`);
+    try {
+      const res = await fetch('/api/maps/github', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ repo }),
+      });
+      const data = await res.json();
+      if (!res.ok) return setStatus(data.detail || 'Mapping failed', true);
+      clearStatus();
+      await openMap(data.id);
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  function quickMap(slug) {
+    document.getElementById('repo-input').value = slug;
+    mapGithubRepo(slug);
+  }
+
+  document.getElementById('repo-form').addEventListener('submit', e => {
+    e.preventDefault();
+    const val = document.getElementById('repo-input').value.trim();
+    if (val) mapGithubRepo(val);
+  });
+
+  // ---------------- Cytoscape Graph ----------------
+
+  function renderClusterLegend(graph) {
+    const el = document.getElementById('cluster-legend');
+    const clusters = graph.clusters || [];
+    el.innerHTML = [
+      `<button onclick="setClusterFilter('all')" class="px-2 py-0.5 rounded-full text-[10px] font-mono cursor-pointer ${activeCluster === 'all' ? 'bg-emerald-600 text-white' : 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300'}">all</button>`,
+      ...clusters.map(c =>
+        `<button onclick="setClusterFilter('${esc(c)}')" class="px-2 py-0.5 rounded-full text-[10px] font-mono cursor-pointer ${activeCluster === c ? 'bg-emerald-600 text-white' : 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300'}">${esc(c)}</button>`
+      ),
+    ].join('');
+  }
+
+  function setClusterFilter(cluster) {
+    activeCluster = cluster;
+    if (currentMap) renderClusterLegend(currentMap.graph);
+    applyGraphFilters();
+  }
+
+  function renderGraph(graph) {
+    if (cy) cy.destroy();
+    const dark = isDark();
+    const elements = [];
+
+    (graph.nodes || []).forEach(n => {
+      const size = Math.max(26, Math.min(64, 24 + Math.sqrt(n.loc || 10) * 1.4 + (n.fan_in || 0) * 4));
+      elements.push({
+        data: {
+          ...n,
+          color: ROLE_COLORS[n.role] || '#64748b',
+          size,
+        },
+      });
+    });
+
+    (graph.edges || []).forEach((e, idx) => {
+      elements.push({
+        data: { id: 'e-' + idx, source: e.source, target: e.target },
+      });
+    });
+
+    cy = cytoscape({
+      container: document.getElementById('cy'),
+      elements,
+      style: [
+        {
+          selector: 'node',
+          style: {
+            'background-color': 'data(color)',
+            'width': 'data(size)',
+            'height': 'data(size)',
+            'label': 'data(label)',
+            'color': dark ? '#e2e8f0' : '#0f172a',
+            'font-size': 10,
+            'font-family': 'ui-monospace, SFMono-Regular, Menlo, monospace',
+            'text-valign': 'bottom',
+            'text-margin-y': 5,
+            'text-background-color': dark ? '#090d16' : '#f1f5f9',
+            'text-background-opacity': 0.75,
+            'text-background-padding': 2,
+            'border-width': 2,
+            'border-color': dark ? '#0f172a' : '#ffffff',
+          },
+        },
+        {
+          selector: 'edge',
+          style: {
+            'width': 1.4,
+            'line-color': dark ? '#334155' : '#cbd5e1',
+            'target-arrow-color': dark ? '#475569' : '#94a3b8',
+            'target-arrow-shape': 'triangle',
+            'curve-style': 'bezier',
+            'arrow-scale': 0.85,
+            'opacity': 0.75,
+          },
+        },
+        {
+          selector: '.dimmed',
+          style: { 'opacity': 0.14 },
+        },
+        {
+          selector: 'node.selected-focus',
+          style: { 'border-width': 3.5, 'border-color': '#f8fafc', 'z-index': 20 },
+        },
+        {
+          selector: 'edge.edge-in',
+          style: { 'line-color': '#10b981', 'target-arrow-color': '#10b981', 'width': 2.6, 'opacity': 1 },
+        },
+        {
+          selector: 'edge.edge-out',
+          style: { 'line-color': '#f59e0b', 'target-arrow-color': '#f59e0b', 'width': 2.6, 'opacity': 1 },
+        },
+      ],
+      wheelSensitivity: 0.25,
+    });
+
+    cy.on('tap', 'node', evt => {
+      focusNode(evt.target.id());
+    });
+    cy.on('tap', evt => {
+      if (evt.target === cy) clearNodeFocus();
+    });
+
+    applyGraphFilters(true);
+  }
+
+  function runLayout(name) {
+    if (!cy) return;
+    const visible = cy.elements(':visible');
+    if (!visible.length) return;
+    const opts = name === 'dagre'
+      ? { name: 'dagre', rankDir: 'LR', nodeSep: 38, rankSep: 72, animate: true, animationDuration: 350, fit: true, padding: 36 }
+      : name === 'concentric'
+        ? { name: 'concentric', concentric: n => (n.data('fan_in') || 0) * 10 + (n.data('loc') || 0) * 0.05, levelWidth: () => 2, animate: true, animationDuration: 350, fit: true, padding: 36 }
+        : { name: 'cose', animate: true, animationDuration: 450, nodeRepulsion: 8000, idealEdgeLength: 90, fit: true, padding: 36 };
+    visible.layout(opts).run();
+  }
+
+  function applyGraphFilters(shouldRelayout = false) {
+    if (!cy) return;
+    const q = (document.getElementById('node-search').value || '').trim().toLowerCase();
+    const hideTests = document.getElementById('hide-tests').checked;
+
+    cy.batch(() => {
+      cy.nodes().forEach(n => {
+        const d = n.data();
+        const roleOk = !(hideTests && d.role === 'test');
+        const clusterOk = activeCluster === 'all' || d.cluster === activeCluster;
+        const hay = [d.path, d.role, ...(d.classes || []), ...(d.functions || []), ...(d.routes || [])].join(' ').toLowerCase();
+        const qOk = !q || hay.includes(q);
+        n.style('display', roleOk && clusterOk && qOk ? 'element' : 'none');
+      });
+      cy.edges().forEach(e => {
+        const show = e.source().style('display') !== 'none' && e.target().style('display') !== 'none';
+        e.style('display', show ? 'element' : 'none');
+      });
+    });
+
+    if (shouldRelayout) {
+      runLayout(document.getElementById('layout-select').value);
+    }
+  }
+
+  function clearNodeFocus() {
+    selectedNodeId = null;
+    if (!cy) return;
+    cy.elements().removeClass('dimmed selected-focus edge-in edge-out');
+  }
+
+  function focusNode(nodeId) {
+    if (!cy || !currentMap) return;
+    const node = cy.getElementById(nodeId);
+    if (!node || !node.length) return;
+    selectedNodeId = nodeId;
+
+    cy.elements().removeClass('dimmed selected-focus edge-in edge-out');
+    const incoming = node.incomers('edge');
+    const outgoing = node.outgoers('edge');
+    const neighborhood = node.closedNeighborhood();
+    cy.elements().difference(neighborhood).addClass('dimmed');
+    node.addClass('selected-focus');
+    incoming.addClass('edge-in');
+    outgoing.addClass('edge-out');
+
+    renderNodeInspector(node.data(), incoming.sources().map(n => n.data()), outgoing.targets().map(n => n.data()));
+    setRightTab('node');
+  }
+
+  function zoomCy(factor) {
+    if (!cy) return;
+    cy.zoom({ level: cy.zoom() * factor, renderedPosition: { x: cy.width() / 2, y: cy.height() / 2 } });
+  }
+
+  function fitCy() {
+    if (!cy) return;
+    cy.fit(cy.elements(':visible'), 36);
+  }
+
+  function exportPng() {
+    if (!cy || !currentMap) return;
+    const dataUrl = cy.png({ full: true, scale: 2, bg: isDark() ? '#090d16' : '#f8fafc' });
+    const a = document.createElement('a');
+    a.href = dataUrl;
+    a.download = currentMap.repo_name.replace(/[^a-z0-9]+/gi, '_') + '_map.png';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+  }
+
+  async function copyMermaid() {
+    if (!currentMap || !currentMap.graph.mermaid) return;
+    await navigator.clipboard.writeText(currentMap.graph.mermaid);
+    const btn = document.getElementById('mermaid-btn');
+    const orig = btn.textContent;
+    btn.textContent = 'Copied!';
+    setTimeout(() => { btn.textContent = orig; }, 1400);
+  }
+
+  // ---------------- Right Panels ----------------
+
+  function renderOverview(mapObj) {
+    const g = mapObj.graph;
+    const m = g.metrics || {};
+    const b = mapObj.brief || {};
+    const el = document.getElementById('panel-overview');
+
+    el.innerHTML = `
+      <div class="space-y-1.5">
+        <div class="flex items-center justify-between gap-2">
+          <span class="font-mono font-bold text-sm truncate">${esc(mapObj.repo_name)}</span>
+          ${b.architecture_style ? `<span class="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-500 text-[10px] font-semibold shrink-0">${esc(b.architecture_style)}</span>` : ''}
+        </div>
+        <p class="text-slate-600 dark:text-slate-300 leading-relaxed">${esc(b.summary || '')}</p>
+      </div>
+
+      <div class="grid grid-cols-3 gap-2">
+        <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800">
+          <div class="text-[10px] text-slate-400 uppercase">Files</div>
+          <div class="text-lg font-extrabold tabular-nums">${(m.file_count || 0).toLocaleString()}</div>
+        </div>
+        <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800">
+          <div class="text-[10px] text-slate-400 uppercase">Edges</div>
+          <div class="text-lg font-extrabold tabular-nums">${(m.edge_count || 0).toLocaleString()}</div>
+        </div>
+        <div class="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800">
+          <div class="text-[10px] text-slate-400 uppercase">LOC</div>
+          <div class="text-lg font-extrabold tabular-nums">${(m.total_loc || 0).toLocaleString()}</div>
+        </div>
+      </div>
+
+      ${b.data_flow ? `
+        <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 space-y-1">
+          <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Request / Data Flow</div>
+          <p class="text-slate-600 dark:text-slate-300 leading-relaxed">${esc(b.data_flow)}</p>
+        </div>
+      ` : ''}
+
+      ${(m.hubs || []).length ? `
+        <div class="space-y-1.5">
+          <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Central Hubs (Most Imported)</div>
+          <div class="space-y-1">
+            ${m.hubs.map(h => `
+              <button onclick="focusNode('${esc(h.id)}')" class="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-950/60 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800 font-mono text-[11px] cursor-pointer">
+                <span class="truncate">${esc(h.id)}</span>
+                <span class="text-emerald-500 shrink-0 ml-2">${h.fan_in} in</span>
+              </button>
+            `).join('')}
+          </div>
+        </div>
+      ` : ''}
+
+      ${(b.subsystems || []).length ? `
+        <div class="space-y-1.5">
+          <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Subsystems</div>
+          <div class="space-y-1.5">
+            ${b.subsystems.map(s => `
+              <div class="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800">
+                <div class="font-mono font-semibold text-emerald-500">${esc(s.name)}</div>
+                <div class="text-slate-600 dark:text-slate-300 mt-0.5">${esc(s.purpose)}</div>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      ` : ''}
+
+      ${(b.hotspots || []).length ? `
+        <div class="space-y-1.5">
+          <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Hotspots &amp; Notes</div>
+          <ul class="space-y-1 text-slate-600 dark:text-slate-300 list-disc pl-4">
+            ${b.hotspots.map(h => `<li>${esc(h)}</li>`).join('')}
+          </ul>
+        </div>
+      ` : ''}
+
+      ${(g.routes || []).length ? `
+        <div class="space-y-1.5">
+          <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Detected HTTP Routes (${g.routes.length})</div>
+          <div class="space-y-1 font-mono text-[11px]">
+            ${g.routes.slice(0, 14).map(r => `
+              <button onclick="focusNode('${esc(r.file)}')" class="w-full text-left px-2 py-1 rounded bg-slate-50 dark:bg-slate-950/60 hover:bg-slate-100 dark:hover:bg-slate-800 truncate cursor-pointer">
+                <span class="text-blue-500">${esc(r.route)}</span>
+              </button>
+            `).join('')}
+          </div>
+        </div>
+      ` : ''}
+    `;
+  }
+
+  function renderNodeInspector(d, incomers, outgoers) {
+    const el = document.getElementById('panel-node');
+    el.innerHTML = `
+      <div class="space-y-1">
+        <div class="flex items-center gap-2">
+          <span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:${d.color}"></span>
+          <span class="font-mono font-bold text-sm break-all">${esc(d.path)}</span>
+        </div>
+        <div class="text-[11px] text-slate-400">
+          Role: <strong class="text-slate-200">${esc(d.role)}</strong> · ${esc(d.language)} · ${d.loc} LOC
+        </div>
+      </div>
+
+      ${(d.routes || []).length ? `
+        <div class="space-y-1">
+          <div class="text-[10px] font-bold uppercase tracking-wider text-blue-400">Routes</div>
+          <div class="flex flex-wrap gap-1 font-mono text-[11px]">
+            ${d.routes.map(r => `<span class="px-2 py-0.5 rounded bg-blue-500/15 text-blue-400">${esc(r)}</span>`).join('')}
+          </div>
+        </div>
+      ` : ''}
+
+      ${(d.classes || []).length || (d.functions || []).length ? `
+        <div class="space-y-1">
+          <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Symbols</div>
+          <div class="flex flex-wrap gap-1 font-mono text-[11px]">
+            ${(d.classes || []).map(c => `<span class="px-2 py-0.5 rounded bg-violet-500/15 text-violet-400">class ${esc(c)}</span>`).join('')}
+            ${(d.functions || []).map(f => `<span class="px-2 py-0.5 rounded bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300">${esc(f)}()</span>`).join('')}
+          </div>
+        </div>
+      ` : ''}
+
+      <div class="space-y-1.5">
+        <div class="text-[10px] font-bold uppercase tracking-wider text-emerald-400">Imported By (${incomers.length})</div>
+        ${incomers.length ? incomers.map(x => `
+          <button onclick="focusNode('${esc(x.id)}')" class="w-full text-left px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-950/60 hover:bg-slate-100 dark:hover:bg-slate-800 font-mono text-[11px] truncate cursor-pointer">${esc(x.path)}</button>
+        `).join('') : '<div class="text-slate-400">None (top-level / entrypoint)</div>'}
+      </div>
+
+      <div class="space-y-1.5">
+        <div class="text-[10px] font-bold uppercase tracking-wider text-amber-400">Depends On (${outgoers.length})</div>
+        ${outgoers.length ? outgoers.map(x => `
+          <button onclick="focusNode('${esc(x.id)}')" class="w-full text-left px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-950/60 hover:bg-slate-100 dark:hover:bg-slate-800 font-mono text-[11px] truncate cursor-pointer">${esc(x.path)}</button>
+        `).join('') : '<div class="text-slate-400">No internal dependencies</div>'}
+      </div>
+    `;
+  }
+
+  function renderQA(items) {
+    const el = document.getElementById('qa-list');
+    if (!items.length) {
+      el.innerHTML = '<div class="text-slate-400 text-center py-8">Ask anything about how modules connect, where requests start, or what is tightly coupled.</div>';
+      return;
+    }
+    el.innerHTML = items.map(q => `
+      <div class="space-y-1.5">
+        <div class="px-3 py-2 rounded-xl bg-emerald-600/15 text-emerald-700 dark:text-emerald-300 font-medium">${esc(q.question)}</div>
+        <div class="px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950/70 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 whitespace-pre-wrap leading-relaxed">${esc(q.answer)}</div>
+      </div>
+    `).join('');
+    el.scrollTop = el.scrollHeight;
+  }
+
+  document.getElementById('qa-form').addEventListener('submit', async e => {
+    e.preventDefault();
+    if (!currentMap) return;
+    const inp = document.getElementById('qa-input');
+    const q = inp.value.trim();
+    if (!q) return;
+    const btn = document.getElementById('qa-btn');
+    btn.disabled = true;
+    inp.value = '';
+    try {
+      const res = await fetch(`/api/maps/${currentMap.id}/ask`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ question: q, focused_node_id: selectedNodeId }),
+      });
+      const item = await res.json();
+      if (res.ok) {
+        currentMap.qa = [...(currentMap.qa || []), item];
+        renderQA(currentMap.qa);
+      }
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  (async function init() {
+    const maps = await refreshMapsList();
+    if (maps.length) await openMap(maps[0].id);
+  })();
+</script>
+</body>
+</html>
